@@ -10,6 +10,20 @@ local Combat = require(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 
+-- Our HUD replaces Roblox's top-right health bar.
+game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
+
+-- After a respawn under Server Authority, this client kept its copy of the old character after the
+-- server had removed it, leaving a frozen clone (and its placeholder sword) behind. Clear it ourselves.
+-- shortcut: only cleans up the local player's old character, upgrade if other players' ghosts show up in multiplayer tests.
+local lastCharacter = player.Character
+player.CharacterAdded:Connect(function(character)
+	if lastCharacter and lastCharacter ~= character and lastCharacter.Parent then
+		lastCharacter:Destroy()
+	end
+	lastCharacter = character
+end)
+
 -- HUD: health and stamina bars, top left.
 local gui = Instance.new("ScreenGui")
 gui.Name = "CombatHUD"
@@ -50,10 +64,6 @@ local function swordFor(character: Model): BasePart
 		sword.CanTouch = false
 		sword.Parent = workspace
 		swords[character] = sword
-		character.Destroying:Connect(function()
-			sword:Destroy()
-			swords[character] = nil
-		end)
 	end
 	return sword
 end
@@ -172,6 +182,14 @@ touchButton("LockOnAction", "LOCK", 56, -70, -190)
 
 RunService.RenderStepped:Connect(function(dt)
 	local now = time()
+
+	-- Drop swords whose character left the world (a removed character doesn't always fire Destroying here).
+	for character, sword in swords do
+		if character.Parent == nil then
+			sword:Destroy()
+			swords[character] = nil
+		end
+	end
 
 	-- Swords and player flashes for every character.
 	for _, other in Players:GetPlayers() do
