@@ -59,7 +59,7 @@ local group = {}
 group.Actions = {
 	{ Name = "AttackAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.MouseLeftButton, Enum.KeyCode.ButtonR1 } },
 	{ Name = "BlockAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.MouseRightButton, Enum.KeyCode.ButtonL1 } },
-	{ Name = "DodgeAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.Space, Enum.KeyCode.ButtonB } },
+	{ Name = "DodgeAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.LeftControl, Enum.KeyCode.ButtonB } },
 	{ Name = "LockOnAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.Q, Enum.KeyCode.MouseMiddleButton, Enum.KeyCode.ButtonR3 } },
 }
 
@@ -410,8 +410,6 @@ function group.Start()
 	local function setupCharacter(character: Model)
 		local humanoid = character:WaitForChild("Humanoid") :: Humanoid
 		humanoid.AutoRotate = false -- the simulation turns the character (lock-on, rolls)
-		humanoid.UseJumpPower = true
-		humanoid.JumpPower = 0 -- Space is dodge; there's no jump in slice 1
 		humanoid.MaxHealth = MAX_HEALTH
 	end
 	local function setupPlayer(player: Player)

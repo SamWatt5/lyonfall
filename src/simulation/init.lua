@@ -32,6 +32,11 @@ local function ensureInputContext(player: Player)
 					binding.KeyCode = key
 					binding.Parent = action
 				end
+				-- Driven by on-screen touch buttons on the client (CombatView) via binding:Fire().
+				local touch = Instance.new("InputBinding")
+				touch.Name = "Touch"
+				touch.Type = Enum.InputBindingType.Scriptable
+				touch.Parent = action
 				action.Parent = context
 			end
 		end

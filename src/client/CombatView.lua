@@ -120,6 +120,56 @@ dot.BackgroundColor3 = Color3.fromRGB(240, 240, 240)
 dot.Parent = marker
 Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
 
+-- Touch buttons, shown only when the player is mainly on touch. Each one presses its action's
+-- Scriptable "Touch" binding, so the simulation sees it exactly like a key.
+local UserInputService = game:GetService("UserInputService")
+local touchFrame = Instance.new("Frame")
+touchFrame.Name = "TouchButtons"
+touchFrame.Size = UDim2.fromScale(1, 1)
+touchFrame.BackgroundTransparency = 1
+touchFrame.Parent = gui
+
+local function updateTouchVisible()
+	touchFrame.Visible = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+end
+updateTouchVisible()
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(updateTouchVisible)
+
+-- Offsets are from the bottom-right corner, laid out to clear Roblox's own jump button.
+local function touchButton(actionName: string, label: string, size: number, right: number, bottom: number)
+	local button = Instance.new("TextButton")
+	button.Name = actionName
+	button.AnchorPoint = Vector2.new(1, 1)
+	button.Position = UDim2.new(1, right, 1, bottom)
+	button.Size = UDim2.fromOffset(size, size)
+	button.BackgroundColor3 = Color3.fromRGB(25, 25, 28)
+	button.BackgroundTransparency = 0.35
+	button.TextColor3 = Color3.fromRGB(230, 230, 230)
+	button.Font = Enum.Font.GothamBold
+	button.TextSize = 14
+	button.Text = label
+	button.AutoButtonColor = true
+	Instance.new("UICorner", button).CornerRadius = UDim.new(1, 0)
+	button.Parent = touchFrame
+
+	task.spawn(function()
+		local binding = player:WaitForChild("GameplayContext"):WaitForChild(actionName):WaitForChild("Touch") :: InputBinding
+		local function isPress(input: InputObject): boolean
+			return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
+		end
+		button.InputBegan:Connect(function(input)
+			if isPress(input) then binding:Fire(true) end
+		end)
+		button.InputEnded:Connect(function(input)
+			if isPress(input) then binding:Fire(false) end
+		end)
+	end)
+end
+touchButton("AttackAction", "ATTACK", 90, -200, -40)
+touchButton("DodgeAction", "DODGE", 70, -210, -145)
+touchButton("BlockAction", "BLOCK", 70, -305, -50)
+touchButton("LockOnAction", "LOCK", 56, -70, -190)
+
 RunService.RenderStepped:Connect(function(dt)
 	local now = time()
 
