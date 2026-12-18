@@ -2,3 +2,4 @@
 require(script.CombatView)
 require(script.HoundView)
 require(script.ProgressionView)
+require(script.AudioView)

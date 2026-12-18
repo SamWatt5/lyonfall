@@ -621,13 +621,18 @@ function group.Start()
 	end)
 end
 
--- Outside the simulation (shrine rest): bring every enemy back to full at home.
-function group.ResetEnemies()
+-- Outside the simulation (shrine rest): bring enemies near the shrine back to full at home,
+-- except ones another player is fighting right now (the server is shared).
+local RESET_RADIUS = 300
+function group.ResetEnemies(shrinePos: Vector3, rester: BasePart?)
 	local folder = enemyFolder()
 	if folder == nil then return end
 	for _, model in folder:GetChildren() do
 		local root = enemyRoot(model)
 		if root == nil or root:GetAttribute("Kind") == "beast" then continue end -- beasts don't reset on rest
+		if flat(root.Position - shrinePos).Magnitude > RESET_RADIUS then continue end
+		local other = nearestPlayer(root.Position, ENEMY_AGGRO)
+		if other and other ~= rester then continue end
 		root.CFrame = CFrame.new(num(root, "HomeX", 0), root.Position.Y + 2, num(root, "HomeZ", 0)) * CFrame.Angles(0, num(root, "HomeYaw", 0), 0)
 		root:SetAttribute("Health", ENEMY_HEALTH)
 		root:SetAttribute("Poise", ENEMY_POISE)

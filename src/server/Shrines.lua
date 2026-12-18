@@ -24,7 +24,7 @@ local function rest(player: Player, shrine: Model)
 	root:SetAttribute("FlaskCharges", Combat.FLASK_CHARGES)
 	root:SetAttribute("RestedAt", workspace:GetServerTimeNow()) -- the client shows a toast
 	player:SetAttribute("Shrine", shrine.Name)
-	Combat.ResetEnemies()
+	Combat.ResetEnemies(shrine:GetPivot().Position, root)
 end
 
 for _, shrine in folder:GetChildren() do
