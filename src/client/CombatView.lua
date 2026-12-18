@@ -354,7 +354,7 @@ RunService.RenderStepped:Connect(function(dt)
 			local justHit = now - (root:GetAttribute("LastHitAt") or -10) < 0.12
 			local h = view.highlight
 			if phase == "dead" then
-				h.FillColor, h.FillTransparency, h.OutlineTransparency = Color3.new(0, 0, 0), 0.2, 1
+				h.FillTransparency, h.OutlineTransparency = 1, 1 -- the death clip shows it
 			elseif justHit then
 				h.FillColor, h.FillTransparency, h.OutlineTransparency = Color3.new(1, 1, 1), 0.3, 1
 			elseif phase == "windup" then
