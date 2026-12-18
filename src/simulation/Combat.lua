@@ -171,13 +171,13 @@ local function hitPlayer(proot: BasePart, enemy: BasePart, now: number, damageOv
 	if now < num(proot, "IFrameUntil", 0) then
 		return "dodged"
 	end
-	local health = num(proot, "Health", MAX_HEALTH)
+	local health = num(proot, "Health", num(proot, "MaxHealth", MAX_HEALTH))
 	if proot:GetAttribute("Blocking") == true and facing(proot, enemy.Position, 0.3) then
 		if now - num(proot, "BlockStart", -10) <= PARRY_WINDOW then
 			if canWrite then proot:SetAttribute("ParryAt", now) end
 			return "parried"
 		end
-		local stamina = num(proot, "Stamina", MAX_STAMINA) - BLOCK_STAMINA_PER_HIT
+		local stamina = num(proot, "Stamina", num(proot, "MaxStamina", MAX_STAMINA)) - BLOCK_STAMINA_PER_HIT
 		local damage = enemyDamage * BLOCK_DAMAGE_TAKEN
 		if stamina <= 0 then -- guard broken: winded and the hit lands
 			stamina = 0
@@ -226,8 +226,11 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 	local heavyPressed = pressed("Heavy", heavyHeld)
 	local healPressed = pressed("Heal", healHeld)
 
-	local health = num(root, "Health", MAX_HEALTH)
-	local stamina = num(root, "Stamina", MAX_STAMINA)
+	-- Per-player maximums and damage come from stats (server/Progression.lua).
+	local maxHealth = num(root, "MaxHealth", MAX_HEALTH)
+	local maxStamina = num(root, "MaxStamina", MAX_STAMINA)
+	local health = num(root, "Health", maxHealth)
+	local stamina = num(root, "Stamina", maxStamina)
 	local regenAt = num(root, "StaminaRegenAt", 0)
 	local windedUntil = num(root, "WindedUntil", 0)
 	local hitAt = num(root, "HitAt", -10)
@@ -361,6 +364,7 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 		elseif atkKind == "riposte" then
 			damage, poise, range = RIPOSTE_DAMAGE, 0, RIPOSTE_RANGE
 		end
+		damage *= num(root, "DamageMult", 1)
 		if folder then
 			for _, model in folder:GetChildren() do
 				local r = enemyRoot(model)
@@ -381,7 +385,7 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 	end
 	if drinking and not flaskHealed and now - flaskStart >= FLASK_HEAL_AT then
 		flaskHealed = true
-		health = math.min(MAX_HEALTH, health + FLASK_HEAL)
+		health = math.min(maxHealth, health + FLASK_HEAL)
 	end
 
 	-- 5. Block. A fresh press opens the parry window.
@@ -390,7 +394,7 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 
 	-- 6. Stamina regen.
 	if now >= regenAt and not rolling and not attacking then
-		stamina = math.min(MAX_STAMINA, stamina + STAMINA_REGEN * dt * (if blocking then BLOCK_REGEN_MULT else 1))
+		stamina = math.min(maxStamina, stamina + STAMINA_REGEN * dt * (if blocking then BLOCK_REGEN_MULT else 1))
 	end
 
 	-- 7. Movement and facing.
@@ -549,7 +553,8 @@ function group.Start()
 	local function setupCharacter(character: Model)
 		local humanoid = character:WaitForChild("Humanoid") :: Humanoid
 		humanoid.AutoRotate = false -- the simulation turns the character (lock-on, rolls)
-		humanoid.MaxHealth = MAX_HEALTH
+		local root = character:FindFirstChild("HumanoidRootPart")
+		humanoid.MaxHealth = if root then num(root, "MaxHealth", MAX_HEALTH) else MAX_HEALTH
 	end
 	local function setupPlayer(player: Player)
 		player.CharacterAdded:Connect(setupCharacter)

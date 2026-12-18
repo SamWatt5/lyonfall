@@ -18,8 +18,8 @@ end
 local function rest(player: Player, shrine: Model)
 	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 	if root == nil or (root:GetAttribute("Health") or 1) <= 0 then return end
-	root:SetAttribute("Health", Combat.MAX_HEALTH)
-	root:SetAttribute("Stamina", Combat.MAX_STAMINA)
+	root:SetAttribute("Health", root:GetAttribute("MaxHealth") or Combat.MAX_HEALTH)
+	root:SetAttribute("Stamina", root:GetAttribute("MaxStamina") or Combat.MAX_STAMINA)
 	root:SetAttribute("WindedUntil", 0)
 	root:SetAttribute("FlaskCharges", Combat.FLASK_CHARGES)
 	root:SetAttribute("RestedAt", workspace:GetServerTimeNow()) -- the client shows a toast

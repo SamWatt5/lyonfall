@@ -73,6 +73,42 @@ toast.Text = "Rested"
 toast.Parent = gui
 local toastAt = -10
 
+-- Valor and level, top right, with a "+40" that fades out when Valor goes up.
+local function cornerLabel(y: number, size: number): TextLabel
+	local label = Instance.new("TextLabel")
+	label.AnchorPoint = Vector2.new(1, 0)
+	label.Position = UDim2.new(1, -24, 0, y)
+	label.Size = UDim2.fromOffset(240, size + 4)
+	label.BackgroundTransparency = 1
+	label.TextXAlignment = Enum.TextXAlignment.Right
+	label.Font = Enum.Font.Antique
+	label.TextSize = size
+	label.TextColor3 = Color3.fromRGB(235, 200, 110)
+	label.TextStrokeTransparency = 0.5
+	label.Parent = gui
+	return label
+end
+local valorLabel = cornerLabel(20, 26)
+local levelLabel = cornerLabel(48, 18)
+local gainLabel = cornerLabel(70, 22)
+gainLabel.TextTransparency = 1
+local shownValor = player:GetAttribute("Valor") or 0
+local function updateValor()
+	local valor = player:GetAttribute("Valor") or 0
+	valorLabel.Text = "Valor " .. valor
+	levelLabel.Text = "Level " .. (player:GetAttribute("Level") or 10)
+	if valor > shownValor then
+		gainLabel.Text = "+" .. (valor - shownValor)
+		gainLabel.TextTransparency = 0
+		gainLabel.Position = UDim2.new(1, -24, 0, 70)
+		game:GetService("TweenService"):Create(gainLabel, TweenInfo.new(1.5), { TextTransparency = 1, Position = UDim2.new(1, -24, 0, 58) }):Play()
+	end
+	shownValor = valor
+end
+updateValor()
+player:GetAttributeChangedSignal("Valor"):Connect(updateValor)
+player:GetAttributeChangedSignal("Level"):Connect(updateValor)
+
 -- Hit feedback: a spark burst in the world, and a camera shake added after the camera updates.
 local function sparks(position: Vector3, color: Color3, count: number)
 	local part = Instance.new("Part")
@@ -337,8 +373,8 @@ RunService.RenderStepped:Connect(function(dt)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if root == nil then return end
-	healthFill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Health") or 0) / Combat.MAX_HEALTH, 0, 1), 1)
-	staminaFill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Stamina") or 0) / Combat.MAX_STAMINA, 0, 1), 1)
+	healthFill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Health") or 0) / (root:GetAttribute("MaxHealth") or Combat.MAX_HEALTH), 0, 1), 1)
+	staminaFill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Stamina") or 0) / (root:GetAttribute("MaxStamina") or Combat.MAX_STAMINA), 0, 1), 1)
 	local winded = now < (root:GetAttribute("WindedUntil") or 0)
 	flaskLabel.Text = "Flask x" .. (root:GetAttribute("FlaskCharges") or 3)
 	if changed(root, "RestedAt") then toastAt = now end
