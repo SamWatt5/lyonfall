@@ -189,6 +189,7 @@ local function enemyView(model: Model)
 	board.StudsOffset = Vector3.new(0, 3.5, 0)
 	board.AlwaysOnTop = true
 	board.Adornee = model:FindFirstChild("HumanoidRootPart")
+	board.Enabled = model.HumanoidRootPart:GetAttribute("Kind") ~= "beast" -- beasts get the boss bar (HoundView)
 	board.Parent = model
 	local back = Instance.new("Frame")
 	back.Size = UDim2.fromScale(1, 1)
@@ -328,7 +329,7 @@ RunService.RenderStepped:Connect(function(dt)
 			else
 				h.FillTransparency, h.OutlineTransparency = 1, 1
 			end
-			view.fill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Health") or 0) / Combat.ENEMY_HEALTH, 0, 1), 1)
+			view.fill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Health") or 0) / (root:GetAttribute("MaxHealth") or Combat.ENEMY_HEALTH), 0, 1), 1)
 		end
 	end
 

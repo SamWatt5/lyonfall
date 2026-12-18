@@ -9,6 +9,7 @@ local CONTEXT_NAME = "GameplayContext"
 
 local GROUPS = {
 	require(script.Combat),
+	require(script.Beast),
 }
 
 local module = {}

@@ -165,7 +165,8 @@ end
 -- An enemy's strike reaches a player. Returns "dodged", "parried", "blocked" or "hit".
 -- The outcome is computed even for players this client doesn't predict, so the enemy decides
 -- the same way on both sides; only predicted players are written to.
-local function hitPlayer(proot: BasePart, enemy: BasePart, now: number): string
+local function hitPlayer(proot: BasePart, enemy: BasePart, now: number, damageOverride: number?): string
+	local enemyDamage = damageOverride or ENEMY_DAMAGE
 	local canWrite = RunService:GetPredictionStatus(proot) ~= NONE
 	if now < num(proot, "IFrameUntil", 0) then
 		return "dodged"
@@ -177,10 +178,10 @@ local function hitPlayer(proot: BasePart, enemy: BasePart, now: number): string
 			return "parried"
 		end
 		local stamina = num(proot, "Stamina", MAX_STAMINA) - BLOCK_STAMINA_PER_HIT
-		local damage = ENEMY_DAMAGE * BLOCK_DAMAGE_TAKEN
+		local damage = enemyDamage * BLOCK_DAMAGE_TAKEN
 		if stamina <= 0 then -- guard broken: winded and the hit lands
 			stamina = 0
-			damage = ENEMY_DAMAGE
+			damage = enemyDamage
 			if canWrite then
 				proot:SetAttribute("WindedUntil", now + WINDED_TIME)
 				proot:SetAttribute("HitAt", now)
@@ -194,7 +195,7 @@ local function hitPlayer(proot: BasePart, enemy: BasePart, now: number): string
 		return "blocked"
 	end
 	if canWrite then
-		proot:SetAttribute("Health", math.max(0, health - ENEMY_DAMAGE))
+		proot:SetAttribute("Health", math.max(0, health - enemyDamage))
 		proot:SetAttribute("HitAt", now)
 		proot:SetAttribute("AtkStart", -10) -- getting hit interrupts your swing
 		proot:SetAttribute("AtkQueued", false)
@@ -296,7 +297,7 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 			local r = enemyRoot(model)
 			if r and r:GetAttribute("EPhase") == "stagger" and r:GetAttribute("Riposted") ~= true then
 				local to = flat(r.Position - root.Position)
-				if to.Magnitude <= RIPOSTE_RANGE and (to.Magnitude < 1 or look:Dot(to.Unit) > 0.5) then
+				if to.Magnitude <= RIPOSTE_RANGE + num(r, "Radius", 0) and (to.Magnitude < 1 or look:Dot(to.Unit) > 0.5) then
 					return r
 				end
 			end
@@ -365,7 +366,8 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 				local r = enemyRoot(model)
 				if r == nil or num(r, "Health", 0) <= 0 then continue end
 				local to = flat(r.Position - root.Position)
-				if to.Magnitude <= range and (to.Magnitude < 1 or look:Dot(to.Unit) > 0.3) then
+				-- Radius: big enemies (great beasts) can be hit anywhere along their body
+				if to.Magnitude <= range + num(r, "Radius", 0) and (to.Magnitude < 1 or look:Dot(to.Unit) > 0.3) then
 					hitEnemy(r, damage, poise, now)
 				end
 			end
@@ -461,6 +463,7 @@ function group.Simulate(dt: number)
 	for _, model in folder:GetChildren() do
 		local root = enemyRoot(model)
 		if root == nil or RunService:GetPredictionStatus(root) == NONE then continue end
+		if root:GetAttribute("Kind") == "beast" then continue end -- Beast.lua runs those
 
 		local phase = root:GetAttribute("EPhase")
 		if type(phase) ~= "string" then phase = "idle" end
@@ -619,7 +622,7 @@ function group.ResetEnemies()
 	if folder == nil then return end
 	for _, model in folder:GetChildren() do
 		local root = enemyRoot(model)
-		if root == nil then continue end
+		if root == nil or root:GetAttribute("Kind") == "beast" then continue end -- beasts don't reset on rest
 		root.CFrame = CFrame.new(num(root, "HomeX", 0), root.Position.Y + 2, num(root, "HomeZ", 0)) * CFrame.Angles(0, num(root, "HomeYaw", 0), 0)
 		root:SetAttribute("Health", ENEMY_HEALTH)
 		root:SetAttribute("Poise", ENEMY_POISE)
@@ -636,5 +639,13 @@ group.ENEMY_HEALTH = ENEMY_HEALTH
 group.attackTiming = attackTiming
 group.HEAVY_CHARGE_FROM = HEAVY_CHARGE_FROM
 group.FLASK_TIME = FLASK_TIME
+-- Shared with Beast.lua
+group.num = num
+group.flat = flat
+group.turnToward = turnToward
+group.facing = facing
+group.hitPlayer = hitPlayer
+group.nearestPlayer = nearestPlayer
+group.enemyFolder = enemyFolder
 
 return group
