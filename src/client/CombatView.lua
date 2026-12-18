@@ -58,6 +58,21 @@ flaskLabel.TextColor3 = Color3.fromRGB(230, 190, 110)
 flaskLabel.TextStrokeTransparency = 0.5
 flaskLabel.Parent = gui
 
+-- Centre-screen message, shown when resting at a shrine.
+local toast = Instance.new("TextLabel")
+toast.AnchorPoint = Vector2.new(0.5, 0.5)
+toast.Position = UDim2.fromScale(0.5, 0.35)
+toast.Size = UDim2.fromOffset(500, 50)
+toast.BackgroundTransparency = 1
+toast.Font = Enum.Font.Antique
+toast.TextSize = 36
+toast.TextColor3 = Color3.fromRGB(235, 200, 130)
+toast.TextStrokeTransparency = 0.4
+toast.TextTransparency = 1
+toast.Text = "Rested"
+toast.Parent = gui
+local toastAt = -10
+
 -- Hit feedback: a spark burst in the world, and a camera shake added after the camera updates.
 local function sparks(position: Vector3, color: Color3, count: number)
 	local part = Instance.new("Part")
@@ -102,7 +117,10 @@ local function changed(inst: Instance, attr: string): boolean
 		lastSeen[inst] = seen
 	end
 	local value = inst:GetAttribute(attr)
-	if type(value) ~= "number" then return false end
+	if type(value) ~= "number" then
+		seen[attr] = -math.huge -- unset so far: the first value counts as a change
+		return false
+	end
 	local before = seen[attr]
 	seen[attr] = value
 	return before ~= nil and value > before
@@ -322,6 +340,8 @@ RunService.RenderStepped:Connect(function(dt)
 	staminaFill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Stamina") or 0) / Combat.MAX_STAMINA, 0, 1), 1)
 	local winded = now < (root:GetAttribute("WindedUntil") or 0)
 	flaskLabel.Text = "Flask x" .. (root:GetAttribute("FlaskCharges") or 3)
+	if changed(root, "RestedAt") then toastAt = now end
+	toast.TextTransparency = math.clamp((now - toastAt - 1.5) / 1, 0, 1)
 	staminaFill.BackgroundColor3 = if winded then Color3.fromRGB(150, 120, 40) else Color3.fromRGB(60, 150, 70)
 
 	local lockName = root:GetAttribute("LockTarget")

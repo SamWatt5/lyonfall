@@ -1,2 +1,2 @@
--- Server entry point. Require each service module here.
+require(script.Shrines)
 print("[Lyonfall] server started")

@@ -2,3 +2,4 @@
 *.rbxlx
 .DS_Store
 sourcemap.json
+*.blend1

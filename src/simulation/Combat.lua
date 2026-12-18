@@ -1,5 +1,5 @@
 -- Combat group: stamina, light combo, charged heavy attack, ripostes, dodge roll, block/parry,
--- lock-on, the healing flask, and the "Hollow" test enemy.
+-- lock-on, the healing flask, and Hollow enemy camps.
 -- Everything in SimulatePlayer/Simulate runs INSIDE the simulation on both sides:
 -- changing state lives in attributes, time comes from time(), no yields/Health writes/Destroy.
 
@@ -70,16 +70,19 @@ local ENEMY_DAMAGE = 30
 local ENEMY_TURN_RATE = 4
 local STAGGER_TIME = 1.5
 local PARRY_STAGGER_TIME = 2.5
-local RESPAWN_TIME = 4
+local RESPAWN_TIME = 45 -- camps come back after this, once no player is close
+local RESPAWN_CLEAR = 40 -- no living player within this many studs of home
+local ENEMY_SPEED = 11
+local ENEMY_LEASH = 45 -- chasing farther than this from home gives up and walks back
 
 local group = {}
 
 group.Actions = {
 	{ Name = "AttackAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.MouseLeftButton, Enum.KeyCode.ButtonR1 } },
-	{ Name = "BlockAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.MouseRightButton, Enum.KeyCode.ButtonL1 } },
+	{ Name = "BlockAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.E, Enum.KeyCode.ButtonL1 } },
 	{ Name = "DodgeAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.LeftControl, Enum.KeyCode.ButtonB } },
 	{ Name = "LockOnAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.Q, Enum.KeyCode.MouseMiddleButton, Enum.KeyCode.ButtonR3 } },
-	{ Name = "HeavyAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.E, Enum.KeyCode.ButtonR2 } },
+	{ Name = "HeavyAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.MouseRightButton, Enum.KeyCode.ButtonR2 } },
 	{ Name = "HealAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.R, Enum.KeyCode.ButtonX } },
 }
 
@@ -449,7 +452,8 @@ local function nearestPlayer(pos: Vector3, range: number): (BasePart?, number)
 	return best, bestDist
 end
 
--- The Hollow: stands its ground, telegraphs a heavy swing, can be staggered and parried.
+-- Hollows: chase within aggro range, telegraph a heavy swing, can be staggered and parried,
+-- leash back home, and respawn once nobody is near their camp.
 function group.Simulate(dt: number)
 	local folder = enemyFolder()
 	if folder == nil then return end
@@ -464,11 +468,17 @@ function group.Simulate(dt: number)
 		local nextAttack = num(root, "ENextAttack", 0)
 		local target, dist = nearestPlayer(root.Position, ENEMY_AGGRO)
 
+		local home = Vector3.new(num(root, "HomeX", root.Position.X), root.Position.Y, num(root, "HomeZ", root.Position.Z))
+		local fromHome = flat(root.Position - home).Magnitude
+		local returning = root:GetAttribute("EReturning") == true
+
 		if phase == "dead" then
-			if now >= phaseEnd then
+			local _, near = nearestPlayer(home, RESPAWN_CLEAR)
+			if now >= phaseEnd and near >= RESPAWN_CLEAR then
+				root.CFrame = CFrame.new(home + Vector3.new(0, 3, 0)) * CFrame.Angles(0, num(root, "HomeYaw", 0), 0)
 				root:SetAttribute("Health", ENEMY_HEALTH)
 				root:SetAttribute("Poise", ENEMY_POISE)
-				phase, nextAttack = "idle", now + 1
+				phase, nextAttack, returning = "idle", now + 1, false
 				root:SetAttribute("Riposted", false)
 			end
 		elseif phase == "stagger" then
@@ -493,14 +503,35 @@ function group.Simulate(dt: number)
 			end
 		elseif phase == "recover" then
 			if now >= phaseEnd then phase, nextAttack = "idle", now + ENEMY_ATTACK_GAP end
-		else -- idle
-			if target then
+		else -- idle: chase, attack, or walk home
+			if fromHome > ENEMY_LEASH then returning = true end
+			local goal: Vector3? = nil
+			if returning then
+				if fromHome < 2 then
+					returning = false
+					root:SetAttribute("Health", ENEMY_HEALTH) -- a fled-from enemy heals, as in the souls games
+					root:SetAttribute("Poise", ENEMY_POISE)
+				else
+					goal = home
+				end
+			elseif target then
 				turnToward(root, target.Position - root.Position, ENEMY_TURN_RATE, dt)
 				if dist <= ENEMY_START_RANGE and now >= nextAttack then
 					phase, phaseEnd = "windup", now + ENEMY_WINDUP
+				elseif dist > ENEMY_START_RANGE - 1.5 then
+					goal = target.Position
 				end
+			elseif fromHome > 2 then
+				goal = home
+			end
+			if goal then
+				local dir = flat(goal - root.Position)
+				if returning or target == nil then turnToward(root, dir, ENEMY_TURN_RATE * 2, dt) end
+				local step = math.min(dir.Magnitude, ENEMY_SPEED * dt)
+				if dir.Magnitude > 0.01 then root.CFrame += dir.Unit * step end
 			end
 		end
+		root:SetAttribute("EReturning", returning)
 
 		root:SetAttribute("EPhase", phase)
 		root:SetAttribute("EPhaseEnd", phaseEnd)
@@ -538,33 +569,68 @@ function group.Start()
 		end
 	end)
 
-	-- Spawn the test enemy. The Hollow's Humanoid health is never touched, so it never truly dies.
+	-- Enemy camps. Unique names: lock-on refers to enemies by name.
+	local CAMPS = {
+		{ name = "Roadside", at = Vector2.new(0, -40), count = 1 },
+		{ name = "Mill", at = Vector2.new(-60, -130), count = 3 },
+		{ name = "Ford", at = Vector2.new(20, -270), count = 3 },
+		{ name = "Moor", at = Vector2.new(-230, -360), count = 4 },
+	}
 	local folder = Instance.new("Folder")
 	folder.Name = "Enemies"
 	folder.Parent = workspace
 	task.spawn(function()
-		local model = Players:CreateHumanoidModelFromDescription(Instance.new("HumanoidDescription"), Enum.HumanoidRigType.R15)
-		model.Name = "Hollow"
-		local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
+		local template = Players:CreateHumanoidModelFromDescription(Instance.new("HumanoidDescription"), Enum.HumanoidRigType.R15)
+		local humanoid = template:FindFirstChildOfClass("Humanoid") :: Humanoid
 		humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 		humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
-		for _, part in model:GetDescendants() do
+		for _, part in template:GetDescendants() do
 			if part:IsA("BasePart") then part.Color = Color3.fromRGB(85, 90, 95) end
 		end
-		local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
-		root:SetAttribute("Health", ENEMY_HEALTH)
-		root:SetAttribute("Poise", ENEMY_POISE)
-		root:SetAttribute("EPhase", "idle")
-		root:SetAttribute("EPhaseEnd", 0)
-		root:SetAttribute("ENextAttack", 0)
-		root:SetAttribute("LastHitAt", -10)
-		root:SetAttribute("Riposted", false)
-		model:PivotTo(CFrame.new(0, 4, -20) * CFrame.Angles(0, math.pi, 0))
-		model.Parent = folder
+		local down = RaycastParams.new()
+		down.FilterType = Enum.RaycastFilterType.Exclude
+		down.FilterDescendantsInstances = { folder }
+		for _, camp in CAMPS do
+			for i = 1, camp.count do
+				local a = (i - 1) / camp.count * math.pi * 2
+				local x, z = camp.at.X + math.cos(a) * 5 * (camp.count - 1), camp.at.Y + math.sin(a) * 5 * (camp.count - 1)
+				local hit = workspace:Raycast(Vector3.new(x, 400, z), Vector3.new(0, -800, 0), down)
+				local y = if hit then hit.Position.Y else 10
+				local yaw = a + math.pi
+				local model = template:Clone()
+				model.Name = "Hollow_" .. camp.name .. i
+				local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
+				for k, v in {
+					Health = ENEMY_HEALTH, Poise = ENEMY_POISE, EPhase = "idle", EPhaseEnd = 0, ENextAttack = 0,
+					LastHitAt = -10, Riposted = false, EReturning = false, HomeX = x, HomeZ = z, HomeYaw = yaw,
+				} do
+					root:SetAttribute(k, v)
+				end
+				model:PivotTo(CFrame.new(x, y + 3, z) * CFrame.Angles(0, yaw, 0))
+				model.Parent = folder
+			end
+		end
 	end)
 end
 
+-- Outside the simulation (shrine rest): bring every enemy back to full at home.
+function group.ResetEnemies()
+	local folder = enemyFolder()
+	if folder == nil then return end
+	for _, model in folder:GetChildren() do
+		local root = enemyRoot(model)
+		if root == nil then continue end
+		root.CFrame = CFrame.new(num(root, "HomeX", 0), root.Position.Y + 2, num(root, "HomeZ", 0)) * CFrame.Angles(0, num(root, "HomeYaw", 0), 0)
+		root:SetAttribute("Health", ENEMY_HEALTH)
+		root:SetAttribute("Poise", ENEMY_POISE)
+		root:SetAttribute("EPhase", "idle")
+		root:SetAttribute("Riposted", false)
+		root:SetAttribute("EReturning", false)
+	end
+end
+
 group.MAX_HEALTH = MAX_HEALTH
+group.FLASK_CHARGES = FLASK_CHARGES
 group.MAX_STAMINA = MAX_STAMINA
 group.ENEMY_HEALTH = ENEMY_HEALTH
 group.attackTiming = attackTiming
