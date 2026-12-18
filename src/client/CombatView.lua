@@ -47,6 +47,66 @@ local function makeBar(y: number, width: number, color: Color3): Frame
 end
 local healthFill = makeBar(24, 300, Color3.fromRGB(170, 30, 30))
 local staminaFill = makeBar(42, 240, Color3.fromRGB(60, 150, 70))
+local flaskLabel = Instance.new("TextLabel")
+flaskLabel.Position = UDim2.fromOffset(24, 60)
+flaskLabel.Size = UDim2.fromOffset(200, 22)
+flaskLabel.BackgroundTransparency = 1
+flaskLabel.TextXAlignment = Enum.TextXAlignment.Left
+flaskLabel.Font = Enum.Font.GothamBold
+flaskLabel.TextSize = 16
+flaskLabel.TextColor3 = Color3.fromRGB(230, 190, 110)
+flaskLabel.TextStrokeTransparency = 0.5
+flaskLabel.Parent = gui
+
+-- Hit feedback: a spark burst in the world, and a camera shake added after the camera updates.
+local function sparks(position: Vector3, color: Color3, count: number)
+	local part = Instance.new("Part")
+	part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+	part.Transparency = 1
+	part.Size = Vector3.one * 0.2
+	part.Position = position
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Color = ColorSequence.new(color)
+	emitter.LightEmission = 1
+	emitter.Size = NumberSequence.new(0.25, 0)
+	emitter.Speed = NumberRange.new(14, 26)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.Lifetime = NumberRange.new(0.15, 0.35)
+	emitter.Drag = 6
+	emitter.Enabled = false
+	emitter.Parent = part
+	part.Parent = workspace
+	emitter:Emit(count)
+	game:GetService("Debris"):AddItem(part, 1)
+end
+
+local shakeUntil, shakeStrength = 0, 0
+local function shake(strength: number, duration: number)
+	if strength >= shakeStrength or time() > shakeUntil then
+		shakeStrength, shakeUntil = strength, time() + duration
+	end
+end
+RunService:BindToRenderStep("CombatShake", Enum.RenderPriority.Camera.Value + 1, function()
+	local left = shakeUntil - time()
+	if left <= 0 then return end
+	local a = shakeStrength * math.min(1, left * 6)
+	camera.CFrame *= CFrame.Angles(math.rad((math.random() - 0.5) * a), math.rad((math.random() - 0.5) * a), 0)
+end)
+
+-- Last values seen, to spot new hits, parries and blows taken.
+local lastSeen: { [Instance]: { [string]: number } } = {}
+local function changed(inst: Instance, attr: string): boolean
+	local seen = lastSeen[inst]
+	if seen == nil then
+		seen = {}
+		lastSeen[inst] = seen
+	end
+	local value = inst:GetAttribute(attr)
+	if type(value) ~= "number" then return false end
+	local before = seen[attr]
+	seen[attr] = value
+	return before ~= nil and value > before
+end
 
 -- Placeholder swords, one per character, positioned every frame.
 local swords: { [Model]: BasePart } = {}
@@ -72,8 +132,17 @@ end
 -- positive Y angle swings it left.
 local function swordPose(root: BasePart, now: number): CFrame
 	local atkT = now - (root:GetAttribute("AtkStart") or -10)
-	if atkT < Combat.ATTACK_TIME then
-		local p = math.clamp((atkT - 0.06) / (Combat.ATTACK_HIT_AT + 0.06), 0, 1)
+	local kind = root:GetAttribute("AtkKind") or "light"
+	local atkTime, hitAt = Combat.attackTiming(kind)
+	if atkT < atkTime and kind == "heavy" then
+		local up = math.clamp(atkT / Combat.HEAVY_CHARGE_FROM, 0, 1) -- raise, then hold while charging
+		local down = math.clamp((atkT - Combat.HEAVY_CHARGE_FROM) / (hitAt - Combat.HEAVY_CHARGE_FROM), 0, 1)
+		return CFrame.Angles(math.rad(-30 + 130 * up - 165 * down ^ 2), 0, 0)
+	elseif atkT < atkTime and kind == "riposte" then
+		local p = math.clamp(atkT / hitAt, 0, 1)
+		return CFrame.new(0, 0, 1.8 - 3.6 * p ^ 3) * CFrame.Angles(math.rad(-5), math.rad(-8), 0) -- draw back, then thrust
+	elseif atkT < atkTime then
+		local p = math.clamp((atkT - 0.06) / (hitAt + 0.06), 0, 1)
 		p = 1 - (1 - p) ^ 3
 		local index = root:GetAttribute("AtkIndex") or 1
 		if index == 3 then
@@ -179,6 +248,8 @@ touchButton("AttackAction", "ATTACK", 90, -200, -40)
 touchButton("DodgeAction", "DODGE", 70, -210, -145)
 touchButton("BlockAction", "BLOCK", 70, -305, -50)
 touchButton("LockOnAction", "LOCK", 56, -70, -190)
+touchButton("HeavyAction", "HEAVY", 70, -305, -145)
+touchButton("HealAction", "HEAL", 56, -20, -250)
 
 RunService.RenderStepped:Connect(function(dt)
 	local now = time()
@@ -197,10 +268,19 @@ RunService.RenderStepped:Connect(function(dt)
 		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if character == nil or root == nil then continue end
 		local sword = swordFor(character)
+		if changed(root, "ParryAt") then
+			sparks(sword.Position, Color3.fromRGB(255, 215, 100), 30)
+			if other == player then shake(1.5, 0.2) end
+		end
+		if changed(root, "HitAt") and other == player then
+			shake(3, 0.3)
+		end
 		sword.CFrame = root.CFrame * CFrame.new(0.9, 0.6, -0.6) * swordPose(root, now) * CFrame.new(0, 0, -2.1)
 		local parried = now - (root:GetAttribute("ParryAt") or -10) < 0.25
-		sword.Color = if parried then Color3.fromRGB(255, 210, 90) else Color3.fromRGB(200, 205, 215)
-		sword.Material = if parried then Enum.Material.Neon else Enum.Material.Metal
+		local charge = if root:GetAttribute("AtkKind") == "heavy" then root:GetAttribute("AtkCharge") or 0 else 0
+		sword.Color = if parried then Color3.fromRGB(255, 210, 90)
+			else Color3.fromRGB(200, 205, 215):Lerp(Color3.fromRGB(255, 120, 40), charge)
+		sword.Material = if parried or charge > 0.05 then Enum.Material.Neon else Enum.Material.Metal
 	end
 
 	-- Enemies.
@@ -210,6 +290,11 @@ RunService.RenderStepped:Connect(function(dt)
 			local root = model:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if root == nil or not model:IsA("Model") then continue end
 			local view = enemyView(model)
+			if changed(root, "LastHitAt") then
+				sparks(root.Position + Vector3.new(0, 1, 0), Color3.fromRGB(255, 200, 140), 18)
+				local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if me and (me.Position - root.Position).Magnitude < 10 then shake(1.2, 0.15) end
+			end
 			local phase = root:GetAttribute("EPhase")
 			local justHit = now - (root:GetAttribute("LastHitAt") or -10) < 0.12
 			local h = view.highlight
@@ -236,6 +321,7 @@ RunService.RenderStepped:Connect(function(dt)
 	healthFill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Health") or 0) / Combat.MAX_HEALTH, 0, 1), 1)
 	staminaFill.Size = UDim2.fromScale(math.clamp((root:GetAttribute("Stamina") or 0) / Combat.MAX_STAMINA, 0, 1), 1)
 	local winded = now < (root:GetAttribute("WindedUntil") or 0)
+	flaskLabel.Text = "Flask x" .. (root:GetAttribute("FlaskCharges") or 3)
 	staminaFill.BackgroundColor3 = if winded then Color3.fromRGB(150, 120, 40) else Color3.fromRGB(60, 150, 70)
 
 	local lockName = root:GetAttribute("LockTarget")

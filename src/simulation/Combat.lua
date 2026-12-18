@@ -1,5 +1,5 @@
--- Combat group (slice 1): stamina, light attack combo, dodge roll, block/parry, lock-on,
--- and the "Hollow" test enemy.
+-- Combat group: stamina, light combo, charged heavy attack, ripostes, dodge roll, block/parry,
+-- lock-on, the healing flask, and the "Hollow" test enemy.
 -- Everything in SimulatePlayer/Simulate runs INSIDE the simulation on both sides:
 -- changing state lives in attributes, time comes from time(), no yields/Health writes/Destroy.
 
@@ -22,11 +22,29 @@ local TURN_RATE = 12 -- radians per second
 local ATTACK_COST = 18
 local ATTACK_TIME = 0.6 -- whole swing, wind-up to recovery
 local ATTACK_HIT_AT = 0.22 -- the moment the blade connects
-local ATTACK_CANCEL_AT = 0.3 -- a dodge may cancel only the second half of a swing
 local ATTACK_CHAIN_AT = 0.3 -- pressing again after this queues the next combo hit
 local ATTACK_RANGE = 5.5
 local ATTACK_DAMAGE = { 20, 20, 32 }
 local ATTACK_POISE = { 18, 18, 30 }
+
+local HEAVY_COST = 30
+local HEAVY_TIME = 1.1
+local HEAVY_HIT_AT = 0.55
+local HEAVY_CHARGE_FROM = 0.3 -- holding the button past this point charges the swing
+local HEAVY_MAX_CHARGE = 1.0 -- seconds
+local HEAVY_DAMAGE, HEAVY_POISE = 40, 45
+local HEAVY_CHARGE_BONUS = 0.6 -- +60% damage and poise at full charge
+
+local RIPOSTE_TIME = 1.0
+local RIPOSTE_HIT_AT = 0.35
+local RIPOSTE_DAMAGE = 70
+local RIPOSTE_RANGE = 4.5
+
+local FLASK_CHARGES = 3
+local FLASK_TIME = 1.0
+local FLASK_HEAL_AT = 0.6 -- getting hit before this wastes the sip
+local FLASK_HEAL = 45
+local FLASK_WALK = 5
 
 local ROLL_COST = 22
 local ROLL_TIME = 0.45
@@ -61,7 +79,16 @@ group.Actions = {
 	{ Name = "BlockAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.MouseRightButton, Enum.KeyCode.ButtonL1 } },
 	{ Name = "DodgeAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.LeftControl, Enum.KeyCode.ButtonB } },
 	{ Name = "LockOnAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.Q, Enum.KeyCode.MouseMiddleButton, Enum.KeyCode.ButtonR3 } },
+	{ Name = "HeavyAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.E, Enum.KeyCode.ButtonR2 } },
+	{ Name = "HealAction", Type = Enum.InputActionType.Bool, Keys = { Enum.KeyCode.R, Enum.KeyCode.ButtonX } },
 }
+
+-- Duration and hit moment for each attack kind.
+local function attackTiming(kind: string): (number, number)
+	if kind == "heavy" then return HEAVY_TIME, HEAVY_HIT_AT end
+	if kind == "riposte" then return RIPOSTE_TIME, RIPOSTE_HIT_AT end
+	return ATTACK_TIME, ATTACK_HIT_AT
+end
 
 local function num(inst: Instance, name: string, default: number): number
 	local v = inst:GetAttribute(name)
@@ -114,16 +141,16 @@ local function nearestEnemy(pos: Vector3, range: number): BasePart?
 end
 
 -- A player's blade connects with an enemy.
-local function hitEnemy(r: BasePart, index: number, now: number)
+local function hitEnemy(r: BasePart, damage: number, poiseDamage: number, now: number)
 	if RunService:GetPredictionStatus(r) == NONE then return end -- the server applies it
-	local health = num(r, "Health", ENEMY_HEALTH) - ATTACK_DAMAGE[index]
-	local poise = num(r, "Poise", ENEMY_POISE) - ATTACK_POISE[index]
+	local health = num(r, "Health", ENEMY_HEALTH) - damage
+	local poise = num(r, "Poise", ENEMY_POISE) - poiseDamage
 	r:SetAttribute("LastHitAt", now)
 	if health <= 0 then
 		health = 0
 		r:SetAttribute("EPhase", "dead")
 		r:SetAttribute("EPhaseEnd", now + RESPAWN_TIME)
-	elseif poise <= 0 then
+	elseif poise <= 0 and r:GetAttribute("EPhase") ~= "stagger" then
 		poise = ENEMY_POISE
 		r:SetAttribute("EPhase", "stagger")
 		r:SetAttribute("EPhaseEnd", now + STAGGER_TIME)
@@ -186,12 +213,14 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 	end
 
 	-- 1. Read input and state.
-	local attackHeld, blockHeld, dodgeHeld, lockHeld =
-		held("AttackAction"), held("BlockAction"), held("DodgeAction"), held("LockOnAction")
+	local attackHeld, blockHeld, dodgeHeld, lockHeld, heavyHeld, healHeld =
+		held("AttackAction"), held("BlockAction"), held("DodgeAction"), held("LockOnAction"), held("HeavyAction"), held("HealAction")
 	local attackPressed = pressed("Attack", attackHeld)
 	local dodgePressed = pressed("Dodge", dodgeHeld)
 	local lockPressed = pressed("Lock", lockHeld)
 	local blockPressed = pressed("Block", blockHeld)
+	local heavyPressed = pressed("Heavy", heavyHeld)
+	local healPressed = pressed("Heal", healHeld)
 
 	local health = num(root, "Health", MAX_HEALTH)
 	local stamina = num(root, "Stamina", MAX_STAMINA)
@@ -200,12 +229,18 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 	local hitAt = num(root, "HitAt", -10)
 	local atkStart = num(root, "AtkStart", -10)
 	local atkIndex = num(root, "AtkIndex", 1)
+	local atkKind = root:GetAttribute("AtkKind")
+	if type(atkKind) ~= "string" then atkKind = "light" end
+	local atkCharge = num(root, "AtkCharge", 0)
 	local atkHit = root:GetAttribute("AtkHit") == true
 	local atkQueued = root:GetAttribute("AtkQueued") == true
 	local rollUntil = num(root, "RollUntil", 0)
 	local iframeUntil = num(root, "IFrameUntil", 0)
 	local rollDir = Vector3.new(num(root, "RollDirX", 0), 0, num(root, "RollDirZ", -1))
 	local blockStart = num(root, "BlockStart", -10)
+	local flaskStart = num(root, "FlaskStart", -10)
+	local flaskCharges = num(root, "FlaskCharges", FLASK_CHARGES)
+	local flaskHealed = root:GetAttribute("FlaskHealed") ~= false
 	local lockName = root:GetAttribute("LockTarget")
 	if type(lockName) ~= "string" then lockName = "" end
 
@@ -214,7 +249,10 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 	local winded = now < windedUntil
 	local rolling = now < rollUntil
 	local atkT = now - atkStart
-	local attacking = atkT < ATTACK_TIME
+	local atkTime, atkHitAt = attackTiming(atkKind)
+	local attacking = atkT < atkTime
+	if stunned and not flaskHealed then flaskStart = -10 end -- hit mid-sip: the charge is wasted
+	local drinking = now - flaskStart < FLASK_TIME
 
 	local function spend(cost: number)
 		stamina -= cost
@@ -223,6 +261,11 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 			stamina = 0
 			windedUntil = now + WINDED_TIME
 		end
+	end
+	local function startAttack(kind: string, index: number)
+		atkKind, atkIndex, atkStart, atkHit, atkCharge, atkQueued = kind, index, now, false, 0, false
+		atkT, attacking = 0, true
+		atkTime, atkHitAt = attackTiming(kind)
 	end
 
 	-- 2. Lock-on: keep a living target in range, or toggle.
@@ -240,12 +283,28 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 	end
 	lockName = if target and target.Parent then target.Parent.Name else ""
 
-	local canAct = alive and not stunned and not winded and stamina > 0
+	local canAct = alive and not stunned and not winded and not drinking and stamina > 0
+	local look = flat(root.CFrame.LookVector).Unit
 
-	-- 3. Dodge (can cancel the second half of a swing).
-	if dodgePressed and canAct and not rolling and (not attacking or atkT >= ATTACK_CANCEL_AT) then
+	-- An enemy in front of us that is staggered and not already being riposted.
+	local function riposteTarget(): BasePart?
+		if folder == nil then return nil end
+		for _, model in folder:GetChildren() do
+			local r = enemyRoot(model)
+			if r and r:GetAttribute("EPhase") == "stagger" and r:GetAttribute("Riposted") ~= true then
+				local to = flat(r.Position - root.Position)
+				if to.Magnitude <= RIPOSTE_RANGE and (to.Magnitude < 1 or look:Dot(to.Unit) > 0.5) then
+					return r
+				end
+			end
+		end
+		return nil
+	end
+
+	-- 3. Dodge: can cancel an attack once its blade has connected.
+	if dodgePressed and canAct and not rolling and (not attacking or atkHit) then
 		local dir = flat(humanoid.MoveDirection)
-		if dir.Magnitude < 0.1 then dir = flat(root.CFrame.LookVector) end
+		if dir.Magnitude < 0.1 then dir = look end
 		rollDir = dir.Unit
 		rollUntil = now + ROLL_TIME
 		iframeUntil = now + ROLL_IFRAMES
@@ -254,39 +313,74 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 		spend(ROLL_COST)
 	end
 
-	-- 4. Attack: start, queue the next combo hit, or continue a queued one.
-	if attackPressed and canAct and not rolling then
-		if not attacking then
-			atkStart, atkIndex, atkHit, attacking, atkT = now, 1, false, true, 0
+	-- 4. Attacks.
+	if attackPressed and alive and not stunned and not drinking and not rolling and not attacking then
+		local victim = riposteTarget()
+		if victim then
+			-- Riposte: free, invulnerable, and the enemy stays down for it.
+			startAttack("riposte", 1)
+			iframeUntil = now + RIPOSTE_TIME
+			if RunService:GetPredictionStatus(victim) ~= NONE then
+				victim:SetAttribute("Riposted", true)
+				victim:SetAttribute("EPhaseEnd", math.max(num(victim, "EPhaseEnd", 0), now + RIPOSTE_TIME + 0.3))
+			end
+		elseif canAct then
+			startAttack("light", 1)
 			spend(ATTACK_COST)
-		elseif atkT >= ATTACK_CHAIN_AT then
-			atkQueued = true
 		end
+	elseif attackPressed and attacking and atkKind == "light" and atkT >= ATTACK_CHAIN_AT then
+		atkQueued = true
+	elseif heavyPressed and canAct and not rolling and not attacking then
+		startAttack("heavy", 1)
+		spend(HEAVY_COST)
 	end
-	if atkQueued and atkT >= ATTACK_TIME - 0.1 then
+	if atkQueued and atkT >= atkTime - 0.1 then
 		atkQueued = false
 		if canAct and not rolling then
-			atkStart, atkIndex, atkHit, attacking, atkT = now, atkIndex % 3 + 1, false, true, 0
+			startAttack("light", atkIndex % 3 + 1)
 			spend(ATTACK_COST)
 		end
 	end
-	if attacking and not atkHit and atkT >= ATTACK_HIT_AT then
+	-- Holding heavy freezes the swing at the top and builds charge.
+	if attacking and atkKind == "heavy" and heavyHeld and not atkHit and atkT >= HEAVY_CHARGE_FROM and atkCharge < HEAVY_MAX_CHARGE then
+		local add = math.min(dt, HEAVY_MAX_CHARGE - atkCharge)
+		atkCharge += add
+		atkStart += add
+		atkT -= add
+	end
+	if attacking and not atkHit and atkT >= atkHitAt then
 		atkHit = true
+		local damage, poise, range = ATTACK_DAMAGE[atkIndex], ATTACK_POISE[atkIndex], ATTACK_RANGE
+		if atkKind == "heavy" then
+			local mult = 1 + HEAVY_CHARGE_BONUS * atkCharge / HEAVY_MAX_CHARGE
+			damage, poise = HEAVY_DAMAGE * mult, HEAVY_POISE * mult
+		elseif atkKind == "riposte" then
+			damage, poise, range = RIPOSTE_DAMAGE, 0, RIPOSTE_RANGE
+		end
 		if folder then
-			local look = flat(root.CFrame.LookVector).Unit
 			for _, model in folder:GetChildren() do
 				local r = enemyRoot(model)
 				if r == nil or num(r, "Health", 0) <= 0 then continue end
 				local to = flat(r.Position - root.Position)
-				if to.Magnitude <= ATTACK_RANGE and (to.Magnitude < 1 or look:Dot(to.Unit) > 0.3) then
-					hitEnemy(r, atkIndex, now)
+				if to.Magnitude <= range and (to.Magnitude < 1 or look:Dot(to.Unit) > 0.3) then
+					hitEnemy(r, damage, poise, now)
 				end
 			end
 		end
 	end
 
+	-- Flask: sip, heal partway through, slowed while drinking.
+	if healPressed and alive and not stunned and not rolling and not attacking and not drinking and flaskCharges > 0 then
+		flaskStart, flaskHealed, drinking = now, false, true
+		flaskCharges -= 1
+	end
+	if drinking and not flaskHealed and now - flaskStart >= FLASK_HEAL_AT then
+		flaskHealed = true
+		health = math.min(MAX_HEALTH, health + FLASK_HEAL)
+	end
+
 	-- 5. Block. A fresh press opens the parry window.
-	local blocking = blockHeld and alive and not stunned and not rolling and not attacking
+	local blocking = blockHeld and alive and not stunned and not rolling and not attacking and not drinking
 	if blockPressed then blockStart = now end
 
 	-- 6. Stamina regen.
@@ -297,6 +391,7 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 	-- 7. Movement and facing.
 	humanoid.WalkSpeed = if not alive or rolling then 0
 		elseif attacking then ATTACK_WALK
+		elseif drinking then FLASK_WALK
 		elseif stunned then STUN_WALK
 		elseif blocking then BLOCK_WALK
 		elseif now < windedUntil then WINDED_WALK
@@ -324,6 +419,11 @@ function group.SimulatePlayer(player: Player, humanoid: Humanoid, root: BasePart
 	root:SetAttribute("WindedUntil", windedUntil)
 	root:SetAttribute("AtkStart", atkStart)
 	root:SetAttribute("AtkIndex", atkIndex)
+	root:SetAttribute("AtkKind", atkKind)
+	root:SetAttribute("AtkCharge", atkCharge)
+	root:SetAttribute("FlaskStart", flaskStart)
+	root:SetAttribute("FlaskCharges", flaskCharges)
+	root:SetAttribute("FlaskHealed", flaskHealed)
 	root:SetAttribute("AtkHit", atkHit)
 	root:SetAttribute("AtkQueued", atkQueued)
 	root:SetAttribute("RollUntil", rollUntil)
@@ -369,9 +469,14 @@ function group.Simulate(dt: number)
 				root:SetAttribute("Health", ENEMY_HEALTH)
 				root:SetAttribute("Poise", ENEMY_POISE)
 				phase, nextAttack = "idle", now + 1
+				root:SetAttribute("Riposted", false)
 			end
 		elseif phase == "stagger" then
-			if now >= phaseEnd then phase, nextAttack = "idle", now + 0.6 end
+			if now >= phaseEnd then
+				phase, nextAttack = "idle", now + 0.6
+				root:SetAttribute("Riposted", false)
+				root:SetAttribute("Poise", ENEMY_POISE)
+			end
 		elseif phase == "windup" then
 			if target then turnToward(root, target.Position - root.Position, ENEMY_TURN_RATE * 0.5, dt) end
 			if now >= phaseEnd then
@@ -453,6 +558,7 @@ function group.Start()
 		root:SetAttribute("EPhaseEnd", 0)
 		root:SetAttribute("ENextAttack", 0)
 		root:SetAttribute("LastHitAt", -10)
+		root:SetAttribute("Riposted", false)
 		model:PivotTo(CFrame.new(0, 4, -20) * CFrame.Angles(0, math.pi, 0))
 		model.Parent = folder
 	end)
@@ -461,7 +567,8 @@ end
 group.MAX_HEALTH = MAX_HEALTH
 group.MAX_STAMINA = MAX_STAMINA
 group.ENEMY_HEALTH = ENEMY_HEALTH
-group.ATTACK_TIME = ATTACK_TIME
-group.ATTACK_HIT_AT = ATTACK_HIT_AT
+group.attackTiming = attackTiming
+group.HEAVY_CHARGE_FROM = HEAVY_CHARGE_FROM
+group.FLASK_TIME = FLASK_TIME
 
 return group
