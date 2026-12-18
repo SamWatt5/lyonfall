@@ -1,38 +1,30 @@
--- Client cosmetics for great beasts: poses a local copy of the Pale Hound mesh from the server's
--- Anim/AnimStart attributes every frame, and shows the boss health bar during a hunt.
+-- Client cosmetics for great beasts: poses a local copy of the skinned Pale Hound from the server's
+-- Anim/AnimStart attributes every frame (SkinnedPose drives its Bones), and shows the boss health bar.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local HoundPose = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("HoundPose"))
-local template = ReplicatedStorage:WaitForChild("Assets"):WaitForChild("PaleHound") :: Model
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local HoundPose = require(Shared:WaitForChild("HoundPose"))
+local SkinnedPose = require(Shared:WaitForChild("SkinnedPose"))
+local template = ReplicatedStorage:WaitForChild("Assets"):WaitForChild("PaleHound2") :: Model
 
 local player = Players.LocalPlayer
 
--- Which rig joint drives each mesh part (the jaw's teeth are a second mesh).
-local function jointOf(partName: string): string
-	return if partName == "Jaw2" then "Jaw" else partName
-end
-
-type View = { mesh: Model, parts: { BasePart }, offsets: { CFrame }, joints: { string }, clip: string, start: number, display: CFrame? }
+type View = { mesh: Model, pose: any, meshParts: { BasePart }, clip: string, start: number, display: CFrame? }
 local views: { [Model]: View } = {}
 
 local function view(model: Model, root: BasePart): View
 	local v = views[model]
 	if v then return v end
 	local mesh = template:Clone()
-	local parts, offsets, joints = {}, {}, {}
-	for _, part in mesh:GetChildren() do
-		if part:IsA("BasePart") then
-			local joint = jointOf(part.Name)
-			table.insert(parts, part)
-			table.insert(joints, joint)
-			table.insert(offsets, CFrame.new(HoundPose.joints[joint]):ToObjectSpace(part.CFrame))
-		end
-	end
 	mesh.Parent = model
-	v = { mesh = mesh, parts = parts, offsets = offsets, joints = joints, clip = "idle", start = time() }
+	local meshParts = {}
+	for _, p in mesh:GetDescendants() do
+		if p:IsA("MeshPart") then table.insert(meshParts, p) end
+	end
+	v = { mesh = mesh, pose = SkinnedPose.new(HoundPose.rig, mesh.PrimaryPart, CFrame.new()), meshParts = meshParts, clip = "idle", start = time() }
 	root:GetAttributeChangedSignal("AnimStart"):Connect(function()
 		v.clip, v.start = root:GetAttribute("Anim") or "idle", time()
 	end)
@@ -90,19 +82,14 @@ RunService.RenderStepped:Connect(function(dt)
 		if root == nil or root:GetAttribute("Kind") ~= "beast" then continue end
 		local v = view(model, root)
 		local dead = root:GetAttribute("EPhase") == "dead"
-		for _, part in v.parts do part.Transparency = if dead then 1 else 0 end
+		for _, part in v.meshParts do part.LocalTransparencyModifier = if dead then 1 else 0 end
 
 		-- Smooth the server's root so the hound glides instead of stepping.
 		local target = root.CFrame * CFrame.new(0, -(root:GetAttribute("RootHeight") or 8), 0)
 		v.display = if v.display and (v.display.Position - target.Position).Magnitude < 30
 			then v.display:Lerp(target, 1 - math.exp(-14 * dt))
 			else target
-		local pose = HoundPose.sample(v.clip, (time() - v.start) * (root:GetAttribute("AnimSpeed") or 1))
-		local cframes = table.create(#v.parts)
-		for i, part in v.parts do
-			cframes[i] = (v.display :: CFrame) * pose[v.joints[i]] * v.offsets[i]
-		end
-		workspace:BulkMoveTo(v.parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
+		v.pose:apply(v.clip, (time() - v.start) * (root:GetAttribute("AnimSpeed") or 1), v.display :: CFrame)
 
 		local health, maxHealth = root:GetAttribute("Health") or 0, root:GetAttribute("MaxHealth") or 1
 		if me and not dead and (me.Position - root.Position).Magnitude < 100 and (root:GetAttribute("Hunting") or health < maxHealth) then
